@@ -10,7 +10,7 @@
 #include "wifi_config.h"
 #include "mqtt_config.h"
 #include "sensor.h"
-// #include "servo_control.h"  // Comment out để giả lập servo
+#include "servo_control.h"  // Uncomment để sử dụng servo thực
 
 WiFiClient wifiClient;
 PubSubClient mqtt(wifiClient);
@@ -42,12 +42,14 @@ void mqttCallback(char *topic, byte *payload, unsigned int length) {
   if (strcmp(buf, "open") == 0) {
     lidOpen = true;
     lidOpenUntilMs = millis() + LID_OPEN_HOLD_MS;
-    Serial.println("Servo: OPEN");  // Giả lập mở servo
+    Serial.println("Servo: OPEN");  // Giữ nguyên log
+    servoOpen();  // Thêm lệnh điều khiển servo
     mqtt.publish(MQTT_TOPIC_LID, "open", true);
     mqtt.publish(MQTT_TOPIC_STATUS, "remote_open", false);
   } else if (strcmp(buf, "close") == 0) {
     lidOpen = false;
-    Serial.println("Servo: CLOSE");  // Giả lập đóng servo
+    Serial.println("Servo: CLOSE");  // Giữ nguyên log
+    servoClose();  // Thêm lệnh điều khiển servo
     mqtt.publish(MQTT_TOPIC_LID, "closed", true);
     mqtt.publish(MQTT_TOPIC_STATUS, "remote_close", false);
   }
@@ -86,7 +88,7 @@ bool mqttReconnect() {
 void setup() {
   Serial.begin(115200);
   sensorSetup();
-  // servoSetup();  // Comment out để giả lập servo
+  servoSetup();  // Uncomment để khởi tạo servo
   mqtt.setServer(MQTT_SERVER, MQTT_PORT);
   mqtt.setCallback(mqttCallback);
 
@@ -128,14 +130,16 @@ void loop() {
   if (near) {
     if (!lidOpen) {
       lidOpen = true;
-      Serial.println("Servo: OPEN");  // Giả lập mở servo
+      Serial.println("Servo: OPEN");  // Giữ nguyên log
+      servoOpen();  // Thêm lệnh điều khiển servo
       mqtt.publish(MQTT_TOPIC_LID, "open", true);
       mqtt.publish(MQTT_TOPIC_STATUS, "auto_open", false);
     }
     lidOpenUntilMs = now + LID_OPEN_HOLD_MS;
   } else if (lidOpen && now >= lidOpenUntilMs) {
     lidOpen = false;
-    Serial.println("Servo: CLOSE");  // Giả lập đóng servo
+    Serial.println("Servo: CLOSE");  // Giữ nguyên log
+    servoClose();  // Thêm lệnh điều khiển servo
     mqtt.publish(MQTT_TOPIC_LID, "closed", true);
     mqtt.publish(MQTT_TOPIC_STATUS, "auto_close", false);
   }
