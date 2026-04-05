@@ -1,0 +1,21 @@
+# Arduino / ESP32
+*.hex
+*.elf
+*.bin
+build/
+.pio/
+.vscode/.browse.c_cpp.db*
+.vscode/c_cpp_properties.json
+.vscode/launch.json
+.vscode/ipch/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Node-RED (nếu chạy local trong repo)
+node_modules/
+.npm/
+
+# Secrets (tùy chọn — không commit Wi-Fi/MQTT riêng)
+esp32/wifi_config.local.h
