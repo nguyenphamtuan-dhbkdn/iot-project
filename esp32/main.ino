@@ -4,27 +4,131 @@
  * MQTT: publish khoảng cách / trạng thái nắp; subscribe lệnh từ xa.
  */
 #include <WiFi.h>
+#include <time.h>
 #include <cstring>
 #include <cctype>
 #include <PubSubClient.h>
 #include "wifi_config.h"
 #include "mqtt_config.h"
 #include "sensor.h"
-#include "servo_control.h"  // Uncomment để sử dụng servo thực
+#include "servo_control.h"
 
 WiFiClient wifiClient;
 PubSubClient mqtt(wifiClient);
 
 // Ngưỡng phát hiện (cm): nhỏ hơn hoặc bằng → coi như có tay.
 const float OPEN_THRESHOLD_CM = 25.0f;
+// Cột mốc / gợi ý đồ thị Node-RED: vật gần dưới 20 cm.
+const float DETECTION_MARKER_CM = 20.0f;
 // Thời gian giữ nắp mở sau khi không còn phát hiện gần (ms).
 const unsigned long LID_OPEN_HOLD_MS = 3500;
-// Chu kỳ publish MQTT tối thiểu (ms).
-const unsigned long MQTT_PUBLISH_INTERVAL_MS = 500;
+// Publish MQTT & mẫu biểu đồ: mỗi 1 giây.
+const unsigned long MQTT_PUBLISH_INTERVAL_MS = 1000;
+
+#ifndef NTP_SERVER_1
+#define NTP_SERVER_1 "pool.ntp.org"
+#endif
+#ifndef NTP_SERVER_2
+#define NTP_SERVER_2 "time.nist.gov"
+#endif
+// Giờ địa phương (VN: UTC+7, không DST).
+#ifndef NTP_GMT_OFFSET_SEC
+#define NTP_GMT_OFFSET_SEC (7 * 3600)
+#endif
+#ifndef NTP_DAYLIGHT_OFFSET_SEC
+#define NTP_DAYLIGHT_OFFSET_SEC 0
+#endif
 
 bool lidOpen = false;
 unsigned long lidOpenUntilMs = 0;
 unsigned long lastPublishMs = 0;
+float lastDistanceCm = -1.0f;
+
+void syncNtpTime() {
+  configTime(NTP_GMT_OFFSET_SEC, NTP_DAYLIGHT_OFFSET_SEC, NTP_SERVER_1, NTP_SERVER_2);
+  struct tm timeinfo;
+  int retries = 0;
+  while (!getLocalTime(&timeinfo) && retries < 25) {
+    delay(400);
+    retries++;
+  }
+}
+
+void printSerialTimestamp() {
+  struct tm timeinfo;
+  if (!getLocalTime(&timeinfo)) {
+    Serial.print(F("[time chua dong bo] "));
+    return;
+  }
+  char buf[28];
+  strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &timeinfo);
+  Serial.print(buf);
+}
+
+void publishLidEventMqtt(const char *action, const char *reason) {
+  if (!mqtt.connected()) {
+    return;
+  }
+  char ts[28];
+  struct tm ti;
+  if (!getLocalTime(&ti)) {
+    snprintf(ts, sizeof(ts), "uptime_%lu_ms", millis());
+  } else {
+    strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &ti);
+  }
+  char json[220];
+  if (lastDistanceCm >= 0) {
+    snprintf(json, sizeof(json),
+             "{\"ts\":\"%s\",\"action\":\"%s\",\"reason\":\"%s\",\"distance_cm\":%.1f}",
+             ts, action, reason, lastDistanceCm);
+  } else {
+    snprintf(json, sizeof(json),
+             "{\"ts\":\"%s\",\"action\":\"%s\",\"reason\":\"%s\",\"distance_cm\":null}",
+             ts, action, reason);
+  }
+  mqtt.publish(MQTT_TOPIC_LID_LOG, json, false);
+}
+
+void logServoOpen(const char *reason) {
+  Serial.println(F("Servo: OPEN"));
+  Serial.print(F("  "));
+  printSerialTimestamp();
+  Serial.print(F(" | uptime_ms="));
+  Serial.print(millis());
+  Serial.print(F(" | reason="));
+  Serial.print(reason);
+  Serial.print(F(" | distance_cm="));
+  if (lastDistanceCm >= 0) {
+    Serial.println(lastDistanceCm, 1);
+  } else {
+    Serial.println(F("invalid"));
+  }
+  publishLidEventMqtt("OPEN", reason);
+  if (lastDistanceCm >= 2.0f && lastDistanceCm < DETECTION_MARKER_CM) {
+    Serial.print(F("  [DETECT] vat gan < "));
+    Serial.print(DETECTION_MARKER_CM, 0);
+    Serial.print(F(" cm (khoang_cach="));
+    Serial.print(lastDistanceCm, 1);
+    Serial.println(F(" cm)"));
+  }
+}
+
+void logServoClose(const char *reason) {
+  Serial.println(F("Servo: CLOSE"));
+  Serial.print(F("  "));
+  printSerialTimestamp();
+  Serial.print(F(" | uptime_ms="));
+  Serial.print(millis());
+  Serial.print(F(" | reason="));
+  Serial.print(reason);
+  Serial.print(F(" | distance_cm="));
+  if (lastDistanceCm >= 0) {
+    Serial.println(lastDistanceCm, 1);
+  } else {
+    Serial.println(F("invalid"));
+  }
+  publishLidEventMqtt("CLOSE", reason);
+}
 
 void mqttCallback(char *topic, byte *payload, unsigned int length) {
   if (strcmp(topic, MQTT_TOPIC_CMD) != 0) {
@@ -42,14 +146,14 @@ void mqttCallback(char *topic, byte *payload, unsigned int length) {
   if (strcmp(buf, "open") == 0) {
     lidOpen = true;
     lidOpenUntilMs = millis() + LID_OPEN_HOLD_MS;
-    Serial.println("Servo: OPEN");  // Giữ nguyên log
-    servoOpen();  // Thêm lệnh điều khiển servo
+    logServoOpen("remote_cmd");
+    servoOpen();
     mqtt.publish(MQTT_TOPIC_LID, "open", true);
     mqtt.publish(MQTT_TOPIC_STATUS, "remote_open", false);
   } else if (strcmp(buf, "close") == 0) {
     lidOpen = false;
-    Serial.println("Servo: CLOSE");  // Giữ nguyên log
-    servoClose();  // Thêm lệnh điều khiển servo
+    logServoClose("remote_cmd");
+    servoClose();
     mqtt.publish(MQTT_TOPIC_LID, "closed", true);
     mqtt.publish(MQTT_TOPIC_STATUS, "remote_close", false);
   }
@@ -99,6 +203,11 @@ void setup() {
   Serial.print(F("[WiFi] IP: "));
   Serial.println(WiFi.localIP());
 
+  syncNtpTime();
+  Serial.print(F("[NTP] Gio dia phuong: "));
+  printSerialTimestamp();
+  Serial.println();
+
   if (!mqttReconnect()) {
     Serial.println(F("[MQTT] Ket noi that bai. Kiem tra broker va mang."));
   } else {
@@ -122,6 +231,9 @@ void loop() {
   }
 
   const float cm = readDistanceCm();
+  if (cm >= 0) {
+    lastDistanceCm = cm;
+  }
   const unsigned long now = millis();
 
   const bool near =
@@ -130,16 +242,16 @@ void loop() {
   if (near) {
     if (!lidOpen) {
       lidOpen = true;
-      Serial.println("Servo: OPEN");  // Giữ nguyên log
-      servoOpen();  // Thêm lệnh điều khiển servo
+      logServoOpen("auto_sensor");
+      servoOpen();
       mqtt.publish(MQTT_TOPIC_LID, "open", true);
       mqtt.publish(MQTT_TOPIC_STATUS, "auto_open", false);
     }
     lidOpenUntilMs = now + LID_OPEN_HOLD_MS;
   } else if (lidOpen && now >= lidOpenUntilMs) {
     lidOpen = false;
-    Serial.println("Servo: CLOSE");  // Giữ nguyên log
-    servoClose();  // Thêm lệnh điều khiển servo
+    logServoClose("auto_timeout");
+    servoClose();
     mqtt.publish(MQTT_TOPIC_LID, "closed", true);
     mqtt.publish(MQTT_TOPIC_STATUS, "auto_close", false);
   }

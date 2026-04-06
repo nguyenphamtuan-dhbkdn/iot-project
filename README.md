@@ -6,7 +6,37 @@ Hệ thống nhúng dùng **ESP32**, cảm biến siêu âm **HC-SR04** để ph
 
 1. Khi khoảng cách nằm trong ngưỡng (mặc định ≤ 25 cm, ≥ 2 cm để lọc nhiễu gần) → **nắp mở**.
 2. Sau khi không còn phát hiện gần, đếm **~3,5 giây** → **nắp đóng**.
-3. Định kỳ publish **khoảng cách** và trạng thái **nắp** lên MQTT; có thể **mở/đóng từ xa** bằng topic lệnh.
+3. Định kỳ publish **khoảng cách** (mặc định **mỗi 1 giây**) và trạng thái **nắp** lên MQTT; có thể **mở/đóng từ xa** bằng topic lệnh.
+
+### Serial Monitor (log chi tiết)
+
+Sau khi Wi-Fi kết nối, firmware đồng bộ **NTP** (UTC+7) và in thời gian địa phương. Mỗi lần servo đổi trạng thái có dòng cố định và các dòng chi tiết:
+
+- `Servo: OPEN` / `Servo: CLOSE`
+- Dòng tiếp theo: **thời gian** (`YYYY-MM-DD HH:MM:SS`), **uptime** (`millis`), **lý do** (`auto_sensor`, `auto_timeout`, `remote_cmd`), **khoảng cách** gần nhất (cm).
+- Khi **mở** nắp do cảm biến mà khoảng cách **dưới 20 cm**, thêm dòng `[DETECT] vat gan < 20 cm` để gắn với cột mốc trên biểu đồ Node-RED.
+
+### Node-RED — biểu đồ đường
+
+Trong **Dashboard** (`/ui`), nhóm **Biểu đồ khoảng cách** vẽ đường theo thời gian thực (mẫu theo chu kỳ MQTT ~1 Hz):
+
+- **Đỏ** (`lid_closed`): khoảng cách khi **nắp đóng**.
+- **Xanh** (`lid_open`): khi **nắp mở**.
+- **Cam** (`detect_lt20`): điểm khi **2 cm ≤ khoảng cách < 20 cm** (phát hiện vật gần).
+
+Luồng **Chart** gửi **ba tin MQTT liên tiếp** (mỗi tin một `msg.topic`), đúng [hướng dẫn node-red-dashboard](https://github.com/node-red/node-red-dashboard/blob/master/Charts.md) cho nhiều đường. Không dùng `msg.payload` là mảng có phần tử đầu là `null` — sẽ gây lỗi `hasOwnProperty` trên `ui_chart`.
+
+Trạng thái nắp được lưu trong luồng từ topic retain `smartbin/lid` (node **Lưu trạng thái nắp**).
+
+### Node-RED — nhật ký đóng/mở theo thời gian thực
+
+Mỗi lần nắp **OPEN** hoặc **CLOSE**, ESP32 gửi một tin JSON (không retain) lên topic **`smartbin/lid_log`**, ví dụ:
+
+`{"ts":"2026-04-05 22:16:30","action":"OPEN","reason":"auto_sensor","distance_cm":4.9}`
+
+Trường **`ts`** lấy từ **NTP** (cùng mốc thời gian với Serial). Nếu chưa đồng bộ giờ, firmware dùng nhãn dạng `uptime_…_ms`.
+
+Trong Dashboard, nhóm **Nhật ký đóng/mở nắp** hiển thị các dòng mới nhất **ở trên cùng** (tối đa 50 dòng). Cần **Import lại** `flows.json` và **Deploy** sau khi cập nhật.
 
 ## Cấu trúc thư mục
 
@@ -67,6 +97,7 @@ Topic mặc định (khớp `node-red/flows.json`):
 |---------------------|---------|------------------------|
 | `smartbin/distance` | ESP →   | `"12.5"` hoặc `invalid` |
 | `smartbin/lid`      | ESP →   | `open` / `closed` (retain) |
+| `smartbin/lid_log`  | ESP →   | JSON: `ts`, `action` (OPEN/CLOSE), `reason`, `distance_cm` |
 | `smartbin/status`   | ESP →   | `online`, `auto_open`, … |
 | `smartbin/cmd`      | → ESP   | `open` / `close`       |
 

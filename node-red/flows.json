@@ -4,7 +4,7 @@
     "type": "tab",
     "label": "Thùng rác thông minh",
     "disabled": false,
-    "info": "MQTT: smartbin/* — cài node-red-dashboard: npm i node-red-dashboard trong thư mục Node-RED."
+    "info": "MQTT: smartbin/* — nhật ký lid_log (JSON); biểu đồ 1s. Cài: npm i node-red-dashboard."
   },
   {
     "id": "ui_base_1",
@@ -102,6 +102,28 @@
     "collapse": false
   },
   {
+    "id": "ui_group_chart",
+    "type": "ui_group",
+    "z": "tab_main",
+    "name": "Biểu đồ khoảng cách (thời gian thực, ~1 mẫu/giây)",
+    "tab": "ui_tab_1",
+    "order": 2,
+    "disp": true,
+    "width": "12",
+    "collapse": false
+  },
+  {
+    "id": "ui_group_log",
+    "type": "ui_group",
+    "z": "tab_main",
+    "name": "Nhật ký đóng/mở nắp (thời gian thực)",
+    "tab": "ui_tab_1",
+    "order": 3,
+    "disp": true,
+    "width": "12",
+    "collapse": false
+  },
+  {
     "id": "mqtt_in_distance",
     "type": "mqtt in",
     "z": "tab_main",
@@ -131,7 +153,52 @@
     "libs": [],
     "x": 360,
     "y": 120,
-    "wires": [["ui_gauge_distance"]]
+    "wires": [["ui_gauge_distance", "fn_chart_series"]]
+  },
+  {
+    "id": "fn_chart_series",
+    "type": "function",
+    "z": "tab_main",
+    "name": "Chart: 3 topic (không dùng mảng null)",
+    "func": "// ui_chart: NHIỀU ĐƯỜNG = mỗi chuỗi một msg có msg.topic (Charts.md).\n// Mảng [null, d, null] làm value[0]==null → lỗi hasOwnProperty.\nvar d = parseFloat(msg.payload);\nif (isNaN(d)) { return null; }\nvar lid = flow.get('lidOpen');\nif (lid === undefined) { lid = false; }\nvar pClosed = lid ? null : d;\nvar pOpen = lid ? d : null;\nvar pMark = (d >= 2 && d < 20) ? d : null;\nreturn [[\n  { topic: \"lid_closed\", payload: pClosed },\n  { topic: \"lid_open\", payload: pOpen },\n  { topic: \"detect_lt20\", payload: pMark }\n]];",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 560,
+    "y": 180,
+    "wires": [["ui_chart_distance"]]
+  },
+  {
+    "id": "ui_chart_distance",
+    "type": "ui_chart",
+    "z": "tab_main",
+    "name": "",
+    "group": "ui_group_chart",
+    "order": 1,
+    "width": 0,
+    "height": 0,
+    "label": "Khoảng cách (cm) theo thời gian",
+    "chartType": "line",
+    "legend": "true",
+    "xformat": "HH:mm:ss",
+    "interpolate": "linear",
+    "nodata": "Chưa có dữ liệu",
+    "ymin": "0",
+    "ymax": "200",
+    "removeOlder": "1",
+    "removeOlderUnit": "3600",
+    "cutout": 0,
+    "useOneColor": false,
+    "colors": ["#c62828", "#2e7d32", "#ef6c00"],
+    "useOldStyle": false,
+    "outputs": 1,
+    "className": "",
+    "x": 780,
+    "y": 180,
+    "wires": [[]]
   },
   {
     "id": "ui_gauge_distance",
@@ -171,7 +238,23 @@
     "rh": 0,
     "x": 140,
     "y": 200,
-    "wires": [["ui_text_lid"]]
+    "wires": [["fn_flow_lid_state", "ui_text_lid"]]
+  },
+  {
+    "id": "fn_flow_lid_state",
+    "type": "function",
+    "z": "tab_main",
+    "name": "Lưu trạng thái nắp",
+    "func": "var s = String(msg.payload).toLowerCase().trim();\nflow.set('lidOpen', s === 'open');\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 360,
+    "y": 240,
+    "wires": [[]]
   },
   {
     "id": "ui_text_lid",
@@ -295,6 +378,59 @@
     "broker": "mqtt_broker_hive",
     "x": 470,
     "y": 410,
+    "wires": []
+  },
+  {
+    "id": "mqtt_in_lid_log",
+    "type": "mqtt in",
+    "z": "tab_main",
+    "name": "lid_log JSON",
+    "topic": "smartbin/lid_log",
+    "qos": "0",
+    "datatype": "utf8",
+    "broker": "mqtt_broker_hive",
+    "nl": false,
+    "rap": false,
+    "rh": 0,
+    "x": 120,
+    "y": 520,
+    "wires": [["fn_lid_log_scroll"]]
+  },
+  {
+    "id": "fn_lid_log_scroll",
+    "type": "function",
+    "z": "tab_main",
+    "name": "Nối dòng nhật ký",
+    "func": "var o;\ntry { o = JSON.parse(msg.payload); }\ncatch (e) { return null; }\nvar line = (o.ts || '') + '  |  ' + (o.action || '') + '  |  ' + (o.reason || '');\nif (o.distance_cm !== null && o.distance_cm !== undefined && typeof o.distance_cm === 'number') {\n    line += '  |  ' + o.distance_cm + ' cm';\n}\nvar lines = flow.get('lidLogLines') || [];\nlines.unshift(line);\nif (lines.length > 50) { lines.length = 50; }\nflow.set('lidLogLines', lines);\nmsg.payload = lines.join('\\n');\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 360,
+    "y": 520,
+    "wires": [["ui_text_lid_log"]]
+  },
+  {
+    "id": "ui_text_lid_log",
+    "type": "ui_text",
+    "z": "tab_main",
+    "group": "ui_group_log",
+    "order": 1,
+    "width": 0,
+    "height": 0,
+    "name": "",
+    "label": "Mới nhất ở trên cùng (tối đa 50 dòng)",
+    "format": "{{msg.payload}}",
+    "layout": "row-left",
+    "className": "",
+    "style": false,
+    "font": "monospace",
+    "fontSize": 12,
+    "color": "#333333",
+    "x": 620,
+    "y": 520,
     "wires": []
   }
 ]

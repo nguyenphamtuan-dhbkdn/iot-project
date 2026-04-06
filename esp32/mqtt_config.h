@@ -17,5 +17,7 @@
 #define MQTT_TOPIC_LID "smartbin/lid"
 #define MQTT_TOPIC_STATUS "smartbin/status"
 #define MQTT_TOPIC_CMD "smartbin/cmd"
+// Mỗi lần đóng/mở nắp: JSON có thời gian thực (NTP) — hiển thị trên Node-RED.
+#define MQTT_TOPIC_LID_LOG "smartbin/lid_log"
 
 #endif
